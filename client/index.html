@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FlockGame</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body { background: #0a0a0f; overflow: hidden; font-family: sans-serif; }
+      #ui {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 16px;
+        z-index: 10;
+        pointer-events: none;
+      }
+      .pill {
+        background: rgba(0,0,0,0.55);
+        color: #fff;
+        padding: 4px 14px;
+        border-radius: 999px;
+        font-size: 13px;
+        border: 1px solid rgba(255,255,255,0.12);
+      }
+      #scoreboard {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        background: rgba(0,0,0,0.55);
+        color: #fff;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        border: 1px solid rgba(255,255,255,0.12);
+        z-index: 10;
+        min-width: 140px;
+      }
+      #scoreboard h3 { margin-bottom: 6px; font-size: 12px; opacity: 0.6; text-transform: uppercase; letter-spacing: 1px; }
+      .score-row { display: flex; justify-content: space-between; gap: 12px; margin: 2px 0; }
+      #mode-hint {
+        position: fixed;
+        bottom: 16px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        color: rgba(255,255,255,0.4);
+        font-size: 12px;
+        z-index: 10;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      #lobby {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #0a0a0f;
+        z-index: 100;
+        color: #fff;
+        gap: 16px;
+      }
+      #lobby h1 { font-size: 2.5rem; letter-spacing: 2px; }
+      #lobby input {
+        padding: 8px 18px;
+        border-radius: 6px;
+        border: 1px solid rgba(255,255,255,0.2);
+        background: rgba(255,255,255,0.08);
+        color: #fff;
+        font-size: 1rem;
+        outline: none;
+        width: 220px;
+        text-align: center;
+      }
+      #lobby button {
+        padding: 10px 32px;
+        border-radius: 6px;
+        border: none;
+        background: #3498db;
+        color: #fff;
+        font-size: 1rem;
+        cursor: pointer;
+      }
+      #lobby button:hover { background: #2980b9; }
+    </style>
+  </head>
+  <body>
+    <div id="lobby">
+      <h1>FLOCK</h1>
+      <input id="name-input" type="text" placeholder="Enter your name" maxlength="16" />
+      <button id="join-btn">Join Game</button>
+    </div>
+
+    <div id="ui" style="display:none">
+      <div class="pill" id="boid-count">Boids: 0</div>
+      <div class="pill" id="my-score">Score: 0</div>
+    </div>
+
+    <div id="scoreboard" style="display:none">
+      <h3>Leaderboard</h3>
+      <div id="score-list"></div>
+    </div>
+
+    <div id="mode-hint">Left click — attract all &nbsp;·&nbsp; Right drag — lasso select &nbsp;·&nbsp; Space — boost &nbsp;·&nbsp; Mouse to edge — scroll camera</div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
