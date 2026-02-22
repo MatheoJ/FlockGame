@@ -105,7 +105,8 @@ export class FlockRoom extends Room<GameState> {
 
     // Remove boids belonging to this player
     for (let i = this.state.boids.length - 1; i >= 0; i--) {
-      if (this.state.boids[i].ownerId === client.sessionId) {
+      const boid = this.state.boids[i];
+      if (boid && boid.ownerId === client.sessionId) {
         this.state.boids.splice(i, 1);
       }
     }
@@ -239,10 +240,14 @@ export class FlockRoom extends Room<GameState> {
 
     // Write integrated positions back to schema
     for (let i = 0; i < boids.length; i++) {
-      boids[i].x = snap[i].x;
-      boids[i].y = snap[i].y;
-      boids[i].vx = snap[i].vx;
-      boids[i].vy = snap[i].vy;
+      const schema = boids[i];
+      const s = snap[i];
+      if (schema && s) {
+        schema.x  = s.x;
+        schema.y  = s.y;
+        schema.vx = s.vx;
+        schema.vy = s.vy;
+      }
     }
 
     // ── Combat resolution ───────────────────────────────────────────────────
