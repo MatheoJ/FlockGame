@@ -2,7 +2,9 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2020", "DOM"],
-    "outDir": "./dist"
+    "outDir": "./dist",
+    "types": ["vite/client"],
+    "experimentalDecorators": true
   },
   "include": ["src"]
 }
