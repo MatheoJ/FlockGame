@@ -268,11 +268,16 @@ export class FlockRoom extends Room<GameState> {
       }
     }
 
+    // Collect VFX events to broadcast
+    const vfxEvents: { type: "destroy" | "capture"; x: number; y: number; color: number }[] = [];
+
     // Apply captures
     for (const [boidId, newOwner] of toCapture) {
       if (toDestroy.has(boidId)) continue;
       const boid = boids.find((b) => b.id === boidId);
       if (!boid) continue;
+      const newColor = this.state.players.get(newOwner)?.color ?? 0xffffff;
+      vfxEvents.push({ type: "capture", x: boid.x, y: boid.y, color: newColor });
       const oldOwner = boid.ownerId;
       boid.ownerId = newOwner;
       this.adjustBoidCount(oldOwner, -1);
@@ -283,11 +288,17 @@ export class FlockRoom extends Room<GameState> {
 
     // Apply destructions
     for (let i = boids.length - 1; i >= 0; i--) {
-      if (toDestroy.has(boids[i].id)) {
-        const ownerId = boids[i].ownerId;
-        this.adjustBoidCount(ownerId, -1);
+      const b = boids[i];
+      if (b && toDestroy.has(b.id)) {
+        vfxEvents.push({ type: "destroy", x: b.x, y: b.y, color: 0 });
+        this.adjustBoidCount(b.ownerId, -1);
         boids.splice(i, 1);
       }
+    }
+
+    // Broadcast combat VFX to all clients
+    if (vfxEvents.length > 0) {
+      this.broadcast("vfx", vfxEvents);
     }
   }
 

@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Text } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Text } from "pixi.js";
 import { GameState, BoidSchema } from "../../../server/src/schema/GameState";
 import { Room } from "colyseus.js";
 import { InputMode, PlayerInput, pointInPolygon } from "@flock/shared";
@@ -9,8 +9,9 @@ import {
   STAMINA_DRAIN_RATE,
   STAMINA_REGEN_RATE,
 } from "@flock/shared";
+import { VFX } from "./VFX";
+import { createBoidTextures, BoidTextures, BOID_ANCHOR_X, BOID_ANCHOR_Y } from "./BoidTextures";
 
-const BOID_SIZE = 8;
 const EDGE_SIZE = 80;          // px band near screen edge that triggers scrolling
 const EDGE_SCROLL_SPEED = 600; // px/sec at full edge
 
@@ -46,8 +47,14 @@ export class Renderer {
   // Lasso selection tracking (client-side for visuals)
   private selectedBoidIds = new Set<string>();
 
+  // VFX
+  private vfx!: VFX;
+
+  // Boid textures (pre-rendered once)
+  private boidTextures!: BoidTextures;
+
   // Boid sprite pool
-  private boidSprites = new Map<string, Graphics>();
+  private boidSprites = new Map<string, Sprite>();
 
   // Player color cache
   private playerColors = new Map<string, number>();
@@ -85,7 +92,12 @@ export class Renderer {
     this.world.addChild(this.bgGraphics);
     this.world.addChild(this.boidLayer);
     this.world.addChild(this.lassoGraphics);
+    this.vfx = new VFX(this.world);
     this.app.stage.addChild(this.world);
+
+    // Pre-render boid textures and VFX particle texture
+    this.boidTextures = createBoidTextures(this.app.renderer);
+    this.vfx.init(this.app.renderer);
 
     // Screen-space UI (not part of world)
     this.app.stage.addChild(this.staminaGfx);
@@ -95,6 +107,7 @@ export class Renderer {
 
     this.drawBackground();
     this.setupInput();
+    this.setupVFXListener();
 
     this.app.ticker.add(() => this.tick());
   }
@@ -168,8 +181,14 @@ export class Renderer {
               }
             }
           }
+          // Downsample lasso before sending to avoid WebSocket payload limit
+          const netLasso = this.downsampleLasso(lasso, 10);
+          const MAX_LASSO_POINTS = 80;
+          const capped = netLasso.length > MAX_LASSO_POINTS
+            ? this.downsampleLasso(netLasso, Math.ceil(netLasso.length / MAX_LASSO_POINTS))
+            : netLasso;
           const wp = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
-          this.sendInput({ mode: "lasso", mouseX: wp.x, mouseY: wp.y, lasso, isBoosting: false });
+          this.sendInput({ mode: "lasso", mouseX: wp.x, mouseY: wp.y, lasso: capped, isBoosting: false });
           this.lassoCooldown = true;
         }
       }
@@ -204,6 +223,18 @@ export class Renderer {
       return { x: worldX, y: worldY };
     }
     return null;
+  }
+
+  private setupVFXListener() {
+    this.room?.onMessage("vfx", (events: { type: string; x: number; y: number; color: number }[]) => {
+      for (const e of events) {
+        if (e.type === "destroy") {
+          this.vfx.spawnDestroy(e.x, e.y);
+        } else if (e.type === "capture") {
+          this.vfx.spawnCapture(e.x, e.y, e.color);
+        }
+      }
+    });
   }
 
   private sendInput(input: PlayerInput) {
@@ -260,10 +291,10 @@ export class Renderer {
     const currentIds = new Set<string>();
     for (const boid of state.boids) currentIds.add(boid.id);
 
-    for (const [id, gfx] of this.boidSprites) {
+    for (const [id, spr] of this.boidSprites) {
       if (!currentIds.has(id)) {
-        this.boidLayer.removeChild(gfx);
-        gfx.destroy();
+        this.boidLayer.removeChild(spr);
+        spr.destroy();
         this.boidSprites.delete(id);
       }
     }
@@ -272,23 +303,36 @@ export class Renderer {
       this.playerColors.set(id, player.color);
     }
 
+    const tex = this.boidTextures;
     for (const boid of state.boids) {
-      let gfx = this.boidSprites.get(boid.id);
-      if (!gfx) {
-        gfx = new Graphics();
-        this.boidLayer.addChild(gfx);
-        this.boidSprites.set(boid.id, gfx);
+      let spr = this.boidSprites.get(boid.id);
+      if (!spr) {
+        spr = new Sprite(tex.base);
+        spr.anchor.set(BOID_ANCHOR_X, BOID_ANCHOR_Y);
+        this.boidLayer.addChild(spr);
+        this.boidSprites.set(boid.id, spr);
       }
 
       const color = this.playerColors.get(boid.ownerId) ?? 0xffffff;
       const isOwn = boid.ownerId === this.mySessionId;
-
       const isSelected = this.selectedBoidIds.has(boid.id);
-      gfx.clear();
-      this.drawBoidShape(gfx, color, isOwn, isBoosting && isOwn, isSelected);
-      gfx.x = boid.x;
-      gfx.y = boid.y;
-      gfx.rotation = Math.atan2(boid.vy, boid.vx);
+
+      // Pick texture variant (no per-frame redraw, just a texture swap)
+      if (isSelected) {
+        spr.texture = tex.selected;
+      } else if (isOwn && isBoosting) {
+        spr.texture = tex.boosting;
+      } else if (isOwn) {
+        spr.texture = tex.ownDefault;
+      } else {
+        spr.texture = tex.base;
+      }
+
+      spr.tint = color;
+      spr.alpha = isOwn ? 1 : 0.85;
+      spr.x = boid.x;
+      spr.y = boid.y;
+      spr.rotation = Math.atan2(boid.vy, boid.vx);
     }
 
     // ── Send input ─────────────────────────────────────────────────────────
@@ -319,35 +363,11 @@ export class Renderer {
     // ── Minimap ──────────────────────────────────────────────────────────
     this.drawMinimap(state, W, H);
 
+    // ── VFX particles ─────────────────────────────────────────────────────
+    this.vfx.update(dt);
+
     // ── HUD ────────────────────────────────────────────────────────────────
     this.updateHUD(state);
-  }
-
-  // ── Boid shape ─────────────────────────────────────────────────────────────
-
-  private drawBoidShape(gfx: Graphics, color: number, isOwn: boolean, boosting: boolean, selected: boolean) {
-    const s = BOID_SIZE;
-
-    // Always fill with the player's color
-    gfx.setFillStyle({ color, alpha: isOwn ? 1 : 0.85 });
-    gfx.moveTo(s, 0);
-    gfx.lineTo(-s * 0.6, -s * 0.55);
-    gfx.lineTo(-s * 0.25, 0);
-    gfx.lineTo(-s * 0.6, s * 0.55);
-    gfx.closePath();
-    gfx.fill();
-
-    // Outline: blue for selected, gold for boosting, faint white for own
-    if (selected) {
-      gfx.setStrokeStyle({ width: 2, color: 0x3498db, alpha: 0.9 });
-      gfx.stroke();
-    } else if (boosting) {
-      gfx.setStrokeStyle({ width: 1.5, color: 0xffd700, alpha: 0.7 });
-      gfx.stroke();
-    } else if (isOwn) {
-      gfx.setStrokeStyle({ width: 1, color: 0xffffff, alpha: 0.2 });
-      gfx.stroke();
-    }
   }
 
   // ── Lasso helpers ────────────────────────────────────────────────────────────
