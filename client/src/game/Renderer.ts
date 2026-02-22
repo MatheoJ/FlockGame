@@ -1,7 +1,7 @@
 import { Application, Container, Graphics, Sprite, Text } from "pixi.js";
 import { GameState, BoidSchema } from "../../../server/src/schema/GameState";
 import { Room } from "colyseus.js";
-import { InputMode, PlayerInput, pointInPolygon } from "@flock/shared";
+import { InputMode, PlayerInput } from "@flock/shared";
 import {
   WORLD_WIDTH,
   WORLD_HEIGHT,
@@ -11,6 +11,8 @@ import {
 } from "@flock/shared";
 import { VFX } from "./VFX";
 import { createBoidTextures, BoidTextures, BOID_ANCHOR_X, BOID_ANCHOR_Y } from "./BoidTextures";
+import { SelectionTool } from "./SelectionTool";
+import { ScreenEffects } from "./ScreenEffects";
 
 const EDGE_SIZE = 80;          // px band near screen edge that triggers scrolling
 const EDGE_SCROLL_SPEED = 600; // px/sec at full edge
@@ -19,13 +21,14 @@ export class Renderer {
   private app: Application;
   private world: Container;
   private boidLayer: Container;
-  private lassoGraphics: Graphics;
+  private selectionGraphics: Graphics;
   private bgGraphics: Graphics;
 
   // Screen-space UI
   private staminaGfx: Graphics;
   private boostLabel: Text;
   private minimapGfx: Graphics;
+  private selectionModeLabel: Text;
 
   // Camera (edge-scroll, not boid-follow)
   private camX = WORLD_WIDTH / 2;
@@ -36,19 +39,20 @@ export class Renderer {
   private mouseScreenX = 0;
   private mouseScreenY = 0;
   private isMouseDown = false;
-  private lassoPoints: { x: number; y: number }[] = [];
-  private isLassoing = false;
-  private lassoCooldown = false;
+
+  // Selection tool (owns lasso/rect state, hit-testing, and shape rendering)
+  private selectionTool = new SelectionTool();
+
+  // True after a selection is committed; keeps server mode="lasso" until left-click
+  private hasActiveSelection = false;
 
   // Stamina
   private stamina = STAMINA_MAX;
   private isSpaceDown = false;
 
-  // Lasso selection tracking (client-side for visuals)
-  private selectedBoidIds = new Set<string>();
-
   // VFX
   private vfx!: VFX;
+  private screenEffects!: ScreenEffects;
 
   // Boid textures (pre-rendered once)
   private boidTextures!: BoidTextures;
@@ -66,13 +70,17 @@ export class Renderer {
     this.app = new Application();
     this.world = new Container();
     this.boidLayer = new Container();
-    this.lassoGraphics = new Graphics();
+    this.selectionGraphics = new Graphics();
     this.bgGraphics = new Graphics();
     this.staminaGfx = new Graphics();
     this.minimapGfx = new Graphics();
     this.boostLabel = new Text({
       text: "BOOST",
       style: { fontFamily: "sans-serif", fontSize: 9, fill: 0x445566 },
+    });
+    this.selectionModeLabel = new Text({
+      text: "",
+      style: { fontFamily: "sans-serif", fontSize: 10, fill: 0x8899aa },
     });
   }
 
@@ -88,22 +96,29 @@ export class Renderer {
 
     document.body.appendChild(this.app.canvas);
 
-    // World (scrollable)
+    // World (scrollable) — layer order matters for blend modes:
+    //   bgGraphics → boidLayer → bloom glow → selectionGraphics → VFX particles
     this.world.addChild(this.bgGraphics);
     this.world.addChild(this.boidLayer);
-    this.world.addChild(this.lassoGraphics);
+    this.screenEffects = new ScreenEffects(this.world); // adds bloom container here
+    this.world.addChild(this.selectionGraphics);
     this.vfx = new VFX(this.world);
     this.app.stage.addChild(this.world);
 
     // Pre-render boid textures and VFX particle texture
     this.boidTextures = createBoidTextures(this.app.renderer);
     this.vfx.init(this.app.renderer);
+    // ScreenEffects.init() must run after the renderer is ready and after
+    // world is added to stage (so damage flash is drawn on top of world).
+    this.screenEffects.init(this.app.renderer, this.app.stage);
 
     // Screen-space UI (not part of world)
     this.app.stage.addChild(this.staminaGfx);
     this.app.stage.addChild(this.minimapGfx);
     this.boostLabel.anchor.set(0.5);
     this.app.stage.addChild(this.boostLabel);
+    this.selectionModeLabel.anchor.set(0.5);
+    this.app.stage.addChild(this.selectionModeLabel);
 
     this.drawBackground();
     this.setupInput();
@@ -123,7 +138,7 @@ export class Renderer {
     const step = 150;
     for (let gx = 0; gx <= WORLD_WIDTH; gx += step) {
       for (let gy = 0; gy <= WORLD_HEIGHT; gy += step) {
-        this.bgGraphics.setFillStyle({ color: 0x1a2a3a, alpha: 0.6 });
+        this.bgGraphics.setFillStyle({ color: 0x2a3d52, alpha: 0.85 });
         this.bgGraphics.circle(gx, gy, 2);
         this.bgGraphics.fill();
       }
@@ -138,9 +153,7 @@ export class Renderer {
     canvas.addEventListener("mousemove", (e) => {
       this.mouseScreenX = e.clientX;
       this.mouseScreenY = e.clientY;
-      if (this.isLassoing) {
-        this.lassoPoints.push(this.screenToWorld(e.clientX, e.clientY));
-      }
+      this.selectionTool.updateSelection(this.screenToWorld(e.clientX, e.clientY));
     });
 
     canvas.addEventListener("mousedown", (e) => {
@@ -149,47 +162,32 @@ export class Renderer {
       if (minimapWorld) {
         this.camX = minimapWorld.x;
         this.camY = minimapWorld.y;
-        return; // don't trigger attract/lasso
+        return; // don't trigger attract/selection
       }
 
       if (e.button === 0) {
         this.isMouseDown = true;
-        this.lassoCooldown = false;
-        this.selectedBoidIds.clear();
+        this.hasActiveSelection = false;
+        this.selectionTool.clearSelection();
       } else if (e.button === 2) {
-        this.isLassoing = true;
-        this.lassoPoints = [this.screenToWorld(e.clientX, e.clientY)];
+        this.selectionTool.startSelection(this.screenToWorld(e.clientX, e.clientY));
       }
     });
 
     canvas.addEventListener("mouseup", (e) => {
       if (e.button === 0) {
         this.isMouseDown = false;
-      } else if (e.button === 2 && this.isLassoing) {
-        this.isLassoing = false;
-        const lasso = [...this.lassoPoints];
-        this.lassoPoints = [];
-        this.lassoGraphics.clear();
-        if (lasso.length > 2) {
-          // Compute local selection for blue outlines
-          this.selectedBoidIds.clear();
-          const state = this.room?.state;
-          if (state) {
-            for (const boid of state.boids) {
-              if (boid.ownerId === this.mySessionId && pointInPolygon(boid.x, boid.y, lasso)) {
-                this.selectedBoidIds.add(boid.id);
-              }
-            }
-          }
-          // Downsample lasso before sending to avoid WebSocket payload limit
-          const netLasso = this.downsampleLasso(lasso, 10);
-          const MAX_LASSO_POINTS = 80;
-          const capped = netLasso.length > MAX_LASSO_POINTS
-            ? this.downsampleLasso(netLasso, Math.ceil(netLasso.length / MAX_LASSO_POINTS))
-            : netLasso;
+      } else if (e.button === 2 && this.selectionTool.isSelecting()) {
+        const state = this.room?.state;
+        const polygon = this.selectionTool.endSelection(
+          state?.boids ?? [],
+          this.mySessionId,
+        );
+        this.selectionGraphics.clear();
+        if (polygon) {
           const wp = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
-          this.sendInput({ mode: "lasso", mouseX: wp.x, mouseY: wp.y, lasso: capped, isBoosting: false });
-          this.lassoCooldown = true;
+          this.sendInput({ mode: "lasso", mouseX: wp.x, mouseY: wp.y, lasso: polygon, isBoosting: false });
+          this.hasActiveSelection = true;
         }
       }
     });
@@ -200,6 +198,9 @@ export class Renderer {
       if (e.code === "Space") {
         e.preventDefault();
         if (!e.repeat) this.isSpaceDown = true;
+      }
+      if (e.code === "KeyS" && !e.repeat) {
+        this.selectionTool.toggleMode();
       }
     });
 
@@ -226,12 +227,23 @@ export class Renderer {
   }
 
   private setupVFXListener() {
-    this.room?.onMessage("vfx", (events: { type: string; x: number; y: number; color: number }[]) => {
+    type VfxEvent = { type: string; x: number; y: number; color: number; oldOwner?: string; newOwner?: string };
+    this.room?.onMessage("vfx", (events: VfxEvent[]) => {
       for (const e of events) {
         if (e.type === "destroy") {
           this.vfx.spawnDestroy(e.x, e.y);
+          if (e.oldOwner === this.mySessionId) {
+            this.screenEffects.triggerDamageFeedback();
+          }
         } else if (e.type === "capture") {
           this.vfx.spawnCapture(e.x, e.y, e.color);
+          if (e.oldOwner === this.mySessionId) {
+            // Enemy flanked one of our boids
+            this.screenEffects.triggerDamageFeedback();
+          } else if (e.newOwner === this.mySessionId) {
+            // We converted an enemy boid — show floating +1
+            this.vfx.spawnGainLabel(e.x, e.y, e.color);
+          }
         }
       }
     });
@@ -304,6 +316,7 @@ export class Renderer {
     }
 
     const tex = this.boidTextures;
+    const selectedIds = this.selectionTool.getSelectedBoidIds();
     for (const boid of state.boids) {
       let spr = this.boidSprites.get(boid.id);
       if (!spr) {
@@ -315,7 +328,7 @@ export class Renderer {
 
       const color = this.playerColors.get(boid.ownerId) ?? 0xffffff;
       const isOwn = boid.ownerId === this.mySessionId;
-      const isSelected = this.selectedBoidIds.has(boid.id);
+      const isSelected = selectedIds.has(boid.id);
 
       // Pick texture variant (no per-frame redraw, just a texture swap)
       if (isSelected) {
@@ -339,23 +352,14 @@ export class Renderer {
     const wp = this.screenToWorld(mx, my);
     let mode: InputMode = "idle";
     if (this.isMouseDown) mode = "attract";
-    else if (this.isLassoing || this.lassoCooldown) mode = "lasso";
+    else if (this.selectionTool.isSelecting() || this.hasActiveSelection) mode = "lasso";
     this.sendInput({ mode, mouseX: wp.x, mouseY: wp.y, isBoosting });
 
-    // ── Lasso visual (smooth spline, blue outline + white inner) ─────────
-    if (this.isLassoing && this.lassoPoints.length > 2) {
-      this.lassoGraphics.clear();
-      // Downsample to avoid thousands of points
-      const pts = this.downsampleLasso(this.lassoPoints, 6);
-      // Outer blue glow
-      this.lassoGraphics.setStrokeStyle({ width: 5, color: 0x3498db, alpha: 0.35 });
-      this.drawSmoothPath(this.lassoGraphics, pts);
-      this.lassoGraphics.stroke();
-      // Inner white line
-      this.lassoGraphics.setStrokeStyle({ width: 2, color: 0xffffff, alpha: 0.8 });
-      this.drawSmoothPath(this.lassoGraphics, pts);
-      this.lassoGraphics.stroke();
-    }
+    // ── Selection visual ───────────────────────────────────────────────────
+    this.selectionTool.draw(this.selectionGraphics);
+
+    // ── Bloom glow + damage flash ──────────────────────────────────────────
+    this.screenEffects.update(dt, state.boids, this.playerColors, W, H);
 
     // ── Stamina gauge ──────────────────────────────────────────────────────
     this.drawStaminaGauge(isBoosting, W, H);
@@ -363,43 +367,14 @@ export class Renderer {
     // ── Minimap ──────────────────────────────────────────────────────────
     this.drawMinimap(state, W, H);
 
+    // ── Selection mode label ───────────────────────────────────────────────
+    this.updateSelectionModeLabel(W, H);
+
     // ── VFX particles ─────────────────────────────────────────────────────
     this.vfx.update(dt);
 
     // ── HUD ────────────────────────────────────────────────────────────────
     this.updateHUD(state);
-  }
-
-  // ── Lasso helpers ────────────────────────────────────────────────────────────
-
-  /** Keep every N-th point so the spline isn't overly dense. */
-  private downsampleLasso(pts: { x: number; y: number }[], skip: number): { x: number; y: number }[] {
-    if (pts.length <= 4) return pts;
-    const out: { x: number; y: number }[] = [pts[0]];
-    for (let i = skip; i < pts.length - 1; i += skip) out.push(pts[i]);
-    out.push(pts[pts.length - 1]); // always include last
-    return out;
-  }
-
-  /** Draw a Catmull-Rom spline through the points. */
-  private drawSmoothPath(gfx: Graphics, pts: { x: number; y: number }[]) {
-    if (pts.length < 2) return;
-    gfx.moveTo(pts[0].x, pts[0].y);
-    if (pts.length === 2) {
-      gfx.lineTo(pts[1].x, pts[1].y);
-      return;
-    }
-    // Use quadratic curves through midpoints for smoothing
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[i];
-      const p1 = pts[i + 1];
-      const midX = (p0.x + p1.x) / 2;
-      const midY = (p0.y + p1.y) / 2;
-      gfx.quadraticCurveTo(p0.x, p0.y, midX, midY);
-    }
-    // Finish at the last point
-    const last = pts[pts.length - 1];
-    gfx.lineTo(last.x, last.y);
   }
 
   // ── Stamina gauge ──────────────────────────────────────────────────────────
@@ -487,6 +462,15 @@ export class Renderer {
     gfx.setStrokeStyle({ width: 1, color: 0xffffff, alpha: 0.4 });
     gfx.rect(mapX + vpLeft * scaleX, mapY + vpTop * scaleY, vpW * scaleX, vpH * scaleY);
     gfx.stroke();
+  }
+
+  // ── Selection mode label ──────────────────────────────────────────────────────
+
+  private updateSelectionModeLabel(W: number, H: number) {
+    const mode = this.selectionTool.getMode();
+    this.selectionModeLabel.text = mode === "lasso" ? "[S] LASSO" : "[S] RECT";
+    this.selectionModeLabel.x = W / 2;
+    this.selectionModeLabel.y = H - 12;
   }
 
   // ── HUD ────────────────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ export const BOID_MAX_FORCE = 300;      // steering force limit
 export const BOID_RADIUS = 8;           // collision radius
 
 // Flocking weights
-export const SEPARATION_WEIGHT = 1.5;
+export const SEPARATION_WEIGHT = 2.0;
 export const ALIGNMENT_WEIGHT = 1.0;
 export const COHESION_WEIGHT = 1.0;
 

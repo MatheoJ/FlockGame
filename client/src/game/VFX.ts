@@ -1,8 +1,15 @@
-import { Container, Graphics, RenderTexture, Sprite, Renderer } from "pixi.js";
+import { Container, Graphics, RenderTexture, Renderer, Sprite, Text } from "pixi.js";
 
 interface ParticleData {
   sprite: Sprite;
   vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
+
+interface LabelData {
+  text: Text;
   vy: number;
   life: number;
   maxLife: number;
@@ -21,6 +28,8 @@ interface LineData {
 }
 
 const POOL_INITIAL = 64;
+const LABEL_LIFETIME = 1.6;  // seconds a +1 label is visible
+const LABEL_RISE_SPEED = 55; // world-units/sec upward velocity
 
 export class VFX {
   private container: Container;
@@ -29,6 +38,8 @@ export class VFX {
   private texture!: RenderTexture;
   private activeLines: LineData[] = [];
   private linePool: Graphics[] = [];
+  private activeLabels: LabelData[] = [];
+  private labelPool: Text[] = [];
 
   constructor(parent: Container) {
     this.container = new Container();
@@ -94,6 +105,41 @@ export class VFX {
     }
   }
 
+  /**
+   * Spawn a "+1" label that floats upward and fades out at world position (x, y).
+   * Called when the local player converts an enemy boid.
+   */
+  spawnGainLabel(x: number, y: number, color: number) {
+    const t = this.acquireLabel();
+    t.x = x;
+    t.y = y - 12; // start slightly above the boid
+    t.alpha = 1;
+    (t.style as { fill: number }).fill = color;
+    this.activeLabels.push({ text: t, vy: -LABEL_RISE_SPEED, life: LABEL_LIFETIME, maxLife: LABEL_LIFETIME });
+  }
+
+  private acquireLabel(): Text {
+    const t = this.labelPool.pop() ?? this.createLabel();
+    t.visible = true;
+    return t;
+  }
+
+  private createLabel(): Text {
+    const t = new Text({
+      text: "+1",
+      style: { fontFamily: "monospace", fontSize: 20, fontWeight: "bold", fill: 0xffffff },
+    });
+    t.anchor.set(0.5);
+    t.visible = false;
+    this.container.addChild(t);
+    return t;
+  }
+
+  private releaseLabel(t: Text) {
+    t.visible = false;
+    this.labelPool.push(t);
+  }
+
   private acquireLine(): Graphics {
     return this.linePool.pop() ?? this.createLine();
   }
@@ -147,6 +193,22 @@ export class VFX {
       p.sprite.scale.set((0.5 + 0.5 * t) * 0.5);
     }
 
+    // Floating gain labels (+1)
+    for (let i = this.activeLabels.length - 1; i >= 0; i--) {
+      const l = this.activeLabels[i];
+      l.life -= dt;
+      if (l.life <= 0) {
+        this.releaseLabel(l.text);
+        this.activeLabels[i] = this.activeLabels[this.activeLabels.length - 1];
+        this.activeLabels.pop();
+        continue;
+      }
+      const t = l.life / l.maxLife;
+      l.text.y += l.vy * dt;
+      l.vy += 40 * dt;      // gentle deceleration — floats up then slows
+      l.text.alpha = t;     // fade with remaining lifetime
+    }
+
     // Line particles (capture VFX)
     for (let i = this.activeLines.length - 1; i >= 0; i--) {
       const l = this.activeLines[i];
@@ -180,10 +242,14 @@ export class VFX {
     for (const s of this.pool) s.destroy();
     for (const l of this.activeLines) l.gfx.destroy();
     for (const g of this.linePool) g.destroy();
+    for (const l of this.activeLabels) l.text.destroy();
+    for (const t of this.labelPool) t.destroy();
     this.active.length = 0;
     this.pool.length = 0;
     this.activeLines.length = 0;
     this.linePool.length = 0;
+    this.activeLabels.length = 0;
+    this.labelPool.length = 0;
     this.texture?.destroy(true);
     this.container.destroy();
   }

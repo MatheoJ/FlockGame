@@ -8,8 +8,7 @@ import {
   computeFlocking,
   computeAttraction,
   integrateBoid,
-  isFlanking,
-  isHeadOn,
+  checkCombat,
   pointInPolygon,
 } from "@flock/shared";
 import {
@@ -257,19 +256,21 @@ export class FlockRoom extends Room<GameState> {
         if (a.ownerId === b.ownerId) continue;
         if (toDestroy.has(a.id) || toDestroy.has(b.id)) continue;
 
-        if (isHeadOn(a, b)) {
+        const result = checkCombat(a, b);
+        if (result === "head_on") {
           toDestroy.add(a.id);
           toDestroy.add(b.id);
-        } else if (isFlanking(a, b)) {
+        } else if (result === "a_flanks_b") {
           toCapture.set(b.id, a.ownerId);
-        } else if (isFlanking(b, a)) {
+        } else if (result === "b_flanks_a") {
           toCapture.set(a.id, b.ownerId);
         }
       }
     }
 
     // Collect VFX events to broadcast
-    const vfxEvents: { type: "destroy" | "capture"; x: number; y: number; color: number }[] = [];
+    type VfxEvent = { type: "destroy" | "capture"; x: number; y: number; color: number; oldOwner: string; newOwner?: string };
+    const vfxEvents: VfxEvent[] = [];
 
     // Apply captures
     for (const [boidId, newOwner] of toCapture) {
@@ -277,20 +278,20 @@ export class FlockRoom extends Room<GameState> {
       const boid = boids.find((b) => b.id === boidId);
       if (!boid) continue;
       const newColor = this.state.players.get(newOwner)?.color ?? 0xffffff;
-      vfxEvents.push({ type: "capture", x: boid.x, y: boid.y, color: newColor });
       const oldOwner = boid.ownerId;
       boid.ownerId = newOwner;
       this.adjustBoidCount(oldOwner, -1);
       this.adjustBoidCount(newOwner, +1);
       const scorer = this.state.players.get(newOwner);
       if (scorer) scorer.score += 1;
+      vfxEvents.push({ type: "capture", x: boid.x, y: boid.y, color: newColor, oldOwner, newOwner });
     }
 
     // Apply destructions
     for (let i = boids.length - 1; i >= 0; i--) {
       const b = boids[i];
       if (b && toDestroy.has(b.id)) {
-        vfxEvents.push({ type: "destroy", x: b.x, y: b.y, color: 0 });
+        vfxEvents.push({ type: "destroy", x: b.x, y: b.y, color: 0, oldOwner: b.ownerId });
         this.adjustBoidCount(b.ownerId, -1);
         boids.splice(i, 1);
       }

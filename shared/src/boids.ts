@@ -168,37 +168,62 @@ export function integrateBoid(
 
 // ── Combat helpers ────────────────────────────────────────────────────────────
 
-/**
- * Returns true if `attacker` is behind `target` (flanking).
- * "Behind" means attacker is within FLANK_ANGLE of target's rear.
- */
-export function isFlanking(attacker: BoidState, target: BoidState): boolean {
-  const dx = attacker.x - target.x;
-  const dy = attacker.y - target.y;
-  const dist = vecLen(dx, dy);
-  if (dist > CAPTURE_DISTANCE + BOID_RADIUS * 2) return false;
+// Precomputed at module load — Math.cos is cheap but there is no reason
+// to recompute an identical value thousands of times per second.
+const COS_FLANK    = Math.cos(FLANK_ANGLE);    // ≈  0.5   (60°)
+const COS_HEAD_ON  = Math.cos(HEAD_ON_ANGLE);  // ≈ -0.891 (153°)
+const CAPTURE_DIST_SQ  = CAPTURE_DISTANCE * CAPTURE_DISTANCE;
+const HEAD_ON_DIST_SQ  = HEAD_ON_DISTANCE * HEAD_ON_DISTANCE;
 
-  const targetDir = vecNorm(target.vx, target.vy);
-  const toAttacker = vecNorm(dx, dy);
-  const dot = vecDot(targetDir.x, targetDir.y, toAttacker.x, toAttacker.y);
-  // dot < -cos(FLANK_ANGLE) means attacker is in rear cone
-  return dot < -Math.cos(FLANK_ANGLE);
-}
+export type CombatResult = "none" | "head_on" | "a_flanks_b" | "b_flanks_a";
 
 /**
- * Returns true if two boids are heading directly toward each other (head-on collision).
+ * Single-pass combat check between two enemy boids.
+ *
+ * Shares one squared-distance broad-phase (no sqrt for rejected pairs)
+ * and one Math.sqrt for both flank direction normalizations, instead of
+ * the previous pattern of three separate function calls each computing
+ * their own distance.
+ *
+ * Precondition: a and b belong to different players.
  */
-export function isHeadOn(a: BoidState, b: BoidState): boolean {
+export function checkCombat(a: BoidState, b: BoidState): CombatResult {
+  // Vector from a to b
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  const dist = vecLen(dx, dy);
-  if (dist > HEAD_ON_DISTANCE + BOID_RADIUS * 2) return false;
+  const distSq = dx * dx + dy * dy;
 
-  const dirA = vecNorm(a.vx, a.vy);
+  // Broad-phase: bail out if beyond maximum interaction range.
+  // CAPTURE_DISTANCE >= HEAD_ON_DISTANCE so this covers both.
+  if (distSq > CAPTURE_DIST_SQ) return "none";
+
+  // Head-on: both boids moving toward each other within HEAD_ON_DISTANCE.
+  // dot(dirA, dirB) < cos(HEAD_ON_ANGLE) ≈ -0.891 means their velocities
+  // are nearly antiparallel (angle > 153°).
+  if (distSq <= HEAD_ON_DIST_SQ) {
+    const dirA = vecNorm(a.vx, a.vy);
+    const dirB = vecNorm(b.vx, b.vy);
+    if (vecDot(dirA.x, dirA.y, dirB.x, dirB.y) < COS_HEAD_ON) {
+      return "head_on";
+    }
+  }
+
+  // Flank checks share a single sqrt and unit-vector computation.
+  if (distSq === 0) return "none";
+  const dist = Math.sqrt(distSq);
+  const ux = dx / dist; // unit vector from a toward b
+  const uy = dy / dist;
+
+  // a flanks b: a is within FLANK_ANGLE of b's rear.
+  // dot(b's forward, from-b-to-a) < -cos(FLANK_ANGLE) ≈ -0.5
   const dirB = vecNorm(b.vx, b.vy);
-  const dot = vecDot(dirA.x, dirA.y, dirB.x, dirB.y);
-  // Both moving toward each other -> dot close to -1
-  return dot < -Math.cos(HEAD_ON_ANGLE);
+  if (vecDot(dirB.x, dirB.y, -ux, -uy) < -COS_FLANK) return "a_flanks_b";
+
+  // b flanks a: b is within FLANK_ANGLE of a's rear.
+  const dirA = vecNorm(a.vx, a.vy);
+  if (vecDot(dirA.x, dirA.y, ux, uy) < -COS_FLANK) return "b_flanks_a";
+
+  return "none";
 }
 
 // ── Lasso (point-in-polygon) ──────────────────────────────────────────────────
