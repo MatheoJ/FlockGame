@@ -476,12 +476,13 @@ export class Renderer {
   // ── HUD ────────────────────────────────────────────────────────────────────
 
   private updateHUD(state: GameState) {
-    let myScore = 0, myBoids = 0;
-    const rows: { name: string; score: number; color: number }[] = [];
+    let myScore = 0, myBoids = 0, myColor = 0xffffff;
+    const rows: { name: string; score: number; color: number; isMe: boolean }[] = [];
 
     for (const [id, player] of state.players.entries()) {
-      rows.push({ name: player.name, score: player.score, color: player.color });
-      if (id === this.mySessionId) { myScore = player.score; myBoids = player.boidCount; }
+      const isMe = id === this.mySessionId;
+      rows.push({ name: player.name, score: player.score, color: player.color, isMe });
+      if (isMe) { myScore = player.score; myBoids = player.boidCount; myColor = player.color; }
     }
 
     rows.sort((a, b) => b.score - a.score);
@@ -490,15 +491,20 @@ export class Renderer {
     const scoreEl = document.getElementById("my-score");
     const listEl  = document.getElementById("score-list");
 
-    if (boidEl)  boidEl.textContent  = `Boids: ${myBoids}`;
-    if (scoreEl) scoreEl.textContent = `Score: ${myScore}`;
+    const hex = myColor.toString(16).padStart(6, "0");
+    const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#${hex};margin-right:6px;vertical-align:middle"></span>`;
+    if (boidEl)  boidEl.innerHTML  = `${dot}Boids: ${myBoids}`;
+    if (scoreEl) scoreEl.innerHTML = `${dot}Score: ${myScore}`;
+
     if (listEl) {
-      listEl.innerHTML = rows.slice(0, 8).map((r) =>
-        `<div class="score-row">
-          <span style="color:#${r.color.toString(16).padStart(6, "0")}">${r.name}</span>
-          <span>${r.score}</span>
-        </div>`
-      ).join("");
+      listEl.innerHTML = rows.slice(0, 8).map((r) => {
+        const c = r.color.toString(16).padStart(6, "0");
+        const bold = r.isMe ? "font-weight:bold;" : "";
+        return `<div class="score-row">
+          <span style="color:#${c};${bold}">${r.name}</span>
+          <span style="${bold}">${r.score}</span>
+        </div>`;
+      }).join("");
     }
   }
 

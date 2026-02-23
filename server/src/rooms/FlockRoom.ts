@@ -18,15 +18,13 @@ import {
   BOID_SPEED,
   BOOST_SPEED_MULTIPLIER,
   BOOST_FORCE,
+  MAX_PLAYERS,
+  PLAYER_COLORS,
 } from "@flock/shared";
 
 const BOIDS_PER_PLAYER = 20;
-const PLAYER_COLORS = [
-  0xe74c3c, 0x3498db, 0x2ecc71, 0xf39c12,
-  0x9b59b6, 0x1abc9c, 0xe67e22, 0xe91e63,
-];
 
-function randomColor(index: number): number {
+function playerColor(index: number): number {
   return PLAYER_COLORS[index % PLAYER_COLORS.length];
 }
 
@@ -44,7 +42,7 @@ export class FlockRoom extends Room<GameState> {
   private botIds = new Set<string>();
 
   onCreate() {
-    this.maxClients = 16;
+    this.maxClients = MAX_PLAYERS;
     this.setState(new GameState());
     this.setSimulationInterval((dt) => this.update(dt), 1000 / TICK_RATE);
     this.setPatchRate(1000 / TICK_RATE);
@@ -74,7 +72,7 @@ export class FlockRoom extends Room<GameState> {
     const player = new PlayerSchema();
     player.id = client.sessionId;
     player.name = options?.name ?? `Player${playerCount + 1}`;
-    player.color = randomColor(playerCount);
+    player.color = playerColor(playerCount);
     player.score = 0;
     player.boidCount = BOIDS_PER_PLAYER;
     this.state.players.set(client.sessionId, player);
@@ -120,7 +118,7 @@ export class FlockRoom extends Room<GameState> {
     const player = new PlayerSchema();
     player.id = botId;
     player.name = name;
-    player.color = randomColor(playerCount);
+    player.color = playerColor(playerCount);
     player.score = 0;
     player.boidCount = BOIDS_PER_PLAYER;
     this.state.players.set(botId, player);
