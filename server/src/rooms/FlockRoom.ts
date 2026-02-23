@@ -21,6 +21,7 @@ import {
   MAX_PLAYERS,
   PLAYER_COLORS,
 } from "@flock/shared";
+import { BotAI } from "../ai/BotAI";
 
 const BOIDS_PER_PLAYER = 20;
 
@@ -37,8 +38,7 @@ export class FlockRoom extends Room<GameState> {
   private inputs = new Map<string, PlayerInput>();
   // Lasso selections: clientId -> set of boid ids selected
   private lassoSelected = new Map<string, Set<string>>();
-  // Bot waypoints
-  private botWaypoints = new Map<string, { x: number; y: number; timer: number }>();
+  private botAI = new BotAI();
   private botIds = new Set<string>();
 
   onCreate() {
@@ -139,36 +139,14 @@ export class FlockRoom extends Room<GameState> {
       this.state.boids.push(boid);
     }
 
-    this.botWaypoints.set(botId, {
-      x: Math.random() * WORLD_WIDTH,
-      y: Math.random() * WORLD_HEIGHT,
-      timer: 3 + Math.random() * 4,
-    });
+    this.botAI.register(botId);
 
     console.log(`[FlockRoom] Bot "${name}" spawned (${botId}).`);
-  }
-
-  private updateBots(dt: number) {
-    for (const [botId, wp] of this.botWaypoints) {
-      wp.timer -= dt;
-      if (wp.timer <= 0) {
-        wp.x = Math.random() * WORLD_WIDTH;
-        wp.y = Math.random() * WORLD_HEIGHT;
-        wp.timer = 3 + Math.random() * 4;
-      }
-      this.inputs.set(botId, {
-        mode: "attract",
-        mouseX: wp.x,
-        mouseY: wp.y,
-        isBoosting: false,
-      });
-    }
   }
 
   private update(dtMs: number) {
     const dt = dtMs / 1000;
     this.state.tick++;
-    this.updateBots(dt);
 
     const boids = this.state.boids;
 
@@ -181,6 +159,13 @@ export class FlockRoom extends Room<GameState> {
       vx: b.vx,
       vy: b.vy,
     }));
+
+    // Update bot AI (reuses the same snapshot)
+    const playerBoidCounts = new Map<string, number>();
+    for (const [id, player] of this.state.players.entries()) {
+      playerBoidCounts.set(id, player.boidCount);
+    }
+    this.botAI.update(dt, snap, this.inputs, playerBoidCounts);
 
     // Group by owner for flocking
     const byOwner = new Map<string, BoidState[]>();

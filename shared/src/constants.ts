@@ -59,3 +59,8 @@ export const BOOST_FORCE = 500;
 export const STAMINA_MAX = 100;
 export const STAMINA_DRAIN_RATE = 35;  // per second while boosting
 export const STAMINA_REGEN_RATE = 20;  // per second while idle
+
+// Bot AI
+export const BOT_DECISION_INTERVAL = 1.0;  // seconds between state re-evaluations
+export const BOT_THREAT_RADIUS = 500;      // distance to detect enemy flocks
+export const BOT_FLEE_DISTANCE = 600;      // how far the flee target is placed from threat
