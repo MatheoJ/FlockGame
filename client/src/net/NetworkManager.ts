@@ -22,4 +22,9 @@ export class NetworkManager {
   sendInput(input: PlayerInput) {
     this.room?.send("input", input);
   }
+
+  leave() {
+    this.room?.leave();
+    this.room = null;
+  }
 }

@@ -27,23 +27,25 @@ export const PLAYER_COLORS: number[] = [
 ];
 
 // Boid physics
-export const BOID_SPEED = 120;          // pixels/sec
-export const BOID_MAX_FORCE = 300;      // steering force limit
+export const BOID_SPEED = 130;          // pixels/sec
+export const BOID_MAX_FORCE = 300;      // steering force limit (lower = smoother turns)
 export const BOID_RADIUS = 8;           // collision radius
+export const VELOCITY_DAMPING = 0.97;   // per-tick friction (1 = none, lower = smoother)
+export const MIN_SPEED = 25;            // boids never stop — always drifting
 
 // Flocking weights
-export const SEPARATION_WEIGHT = 2.0;
-export const ALIGNMENT_WEIGHT = 1.0;
-export const COHESION_WEIGHT = 1.0;
+export const SEPARATION_WEIGHT = 1.8;
+export const ALIGNMENT_WEIGHT = 1.2;
+export const COHESION_WEIGHT = 0.8;
 
-// Neighborhood radii
-export const SEPARATION_RADIUS = 30;
-export const ALIGNMENT_RADIUS = 80;
-export const COHESION_RADIUS = 80;
+// Neighborhood radii (wider = calmer, more natural flock shape)
+export const SEPARATION_RADIUS = 35;
+export const ALIGNMENT_RADIUS = 120;
+export const COHESION_RADIUS = 100;
 
 // Attraction (mouse click)
-export const ATTRACTION_WEIGHT = 2.5;
-export const ATTRACTION_RADIUS = 400;
+export const ATTRACTION_WEIGHT = 2.8;
+export const ATTRACTION_RADIUS = 500;
 
 // Combat
 export const FLANK_ANGLE = Math.PI / 3;       // 60 degrees cone from behind

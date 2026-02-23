@@ -13,6 +13,7 @@ import { VFX } from "./VFX";
 import { createBoidTextures, BoidTextures, BOID_ANCHOR_X, BOID_ANCHOR_Y } from "./BoidTextures";
 import { SelectionTool } from "./SelectionTool";
 import { ScreenEffects } from "./ScreenEffects";
+import { ClientPredictor } from "./ClientPredictor";
 
 const EDGE_SIZE = 80;          // px band near screen edge that triggers scrolling
 const EDGE_SCROLL_SPEED = 600; // px/sec at full edge
@@ -59,6 +60,9 @@ export class Renderer {
 
   // Boid sprite pool
   private boidSprites = new Map<string, Sprite>();
+
+  // Client-side prediction & reconciliation
+  private predictor = new ClientPredictor();
 
   // Player color cache
   private playerColors = new Map<string, number>();
@@ -299,9 +303,22 @@ export class Renderer {
       this.stamina = Math.min(STAMINA_MAX, this.stamina + STAMINA_REGEN_RATE * dt);
     }
 
+    // ── Client-side prediction ─────────────────────────────────────────────
+    const selectedIds = this.selectionTool.getSelectedBoidIds();
+    const wp = this.screenToWorld(mx, my);
+    let mode: InputMode = "idle";
+    if (this.isMouseDown) mode = "attract";
+    else if (this.selectionTool.isSelecting() || this.hasActiveSelection) mode = "lasso";
+
+    // 1. Reconcile: blend predicted state toward latest server state
+    this.predictor.reconcile(state.boids);
+
+    // 2. Predict: run local physics for this frame
+    this.predictor.predict(dt, this.mySessionId, mode, wp.x, wp.y, isBoosting, selectedIds);
+
     // ── Boid sprites ───────────────────────────────────────────────────────
     const currentIds = new Set<string>();
-    for (const boid of state.boids) currentIds.add(boid.id);
+    for (const boid of this.predictor.values()) currentIds.add(boid.id);
 
     for (const [id, spr] of this.boidSprites) {
       if (!currentIds.has(id)) {
@@ -316,8 +333,7 @@ export class Renderer {
     }
 
     const tex = this.boidTextures;
-    const selectedIds = this.selectionTool.getSelectedBoidIds();
-    for (const boid of state.boids) {
+    for (const boid of this.predictor.values()) {
       let spr = this.boidSprites.get(boid.id);
       if (!spr) {
         spr = new Sprite(tex.base);
@@ -330,7 +346,6 @@ export class Renderer {
       const isOwn = boid.ownerId === this.mySessionId;
       const isSelected = selectedIds.has(boid.id);
 
-      // Pick texture variant (no per-frame redraw, just a texture swap)
       if (isSelected) {
         spr.texture = tex.selected;
       } else if (isOwn && isBoosting) {
@@ -349,10 +364,6 @@ export class Renderer {
     }
 
     // ── Send input ─────────────────────────────────────────────────────────
-    const wp = this.screenToWorld(mx, my);
-    let mode: InputMode = "idle";
-    if (this.isMouseDown) mode = "attract";
-    else if (this.selectionTool.isSelecting() || this.hasActiveSelection) mode = "lasso";
     this.sendInput({ mode, mouseX: wp.x, mouseY: wp.y, isBoosting });
 
     // ── Selection visual ───────────────────────────────────────────────────

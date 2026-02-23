@@ -65,6 +65,7 @@ export class FlockRoom extends Room<GameState> {
     // Spawn dummy AI players
     this.spawnBot("Bot Alpha");
     this.spawnBot("Bot Beta");
+    this.spawnBot("Bot Gamma");
   }
 
   onJoin(client: Client, options: { name?: string }) {

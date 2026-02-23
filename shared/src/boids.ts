@@ -17,51 +17,53 @@ import {
   HEAD_ON_DISTANCE,
   WORLD_WIDTH,
   WORLD_HEIGHT,
+  VELOCITY_DAMPING,
+  MIN_SPEED,
 } from "./constants";
 
 // ── Vector helpers ────────────────────────────────────────────────────────────
 
-export function vecAdd(ax: number, ay: number, bx: number, by: number) {
-  return { x: ax + bx, y: ay + by };
-}
-
-export function vecScale(x: number, y: number, s: number) {
-  return { x: x * s, y: y * s };
-}
-
-export function vecLen(x: number, y: number) {
+export function vecLen(x: number, y: number): number {
   return Math.sqrt(x * x + y * y);
 }
 
-export function vecNorm(x: number, y: number) {
+export function vecNorm(x: number, y: number): { x: number; y: number } {
   const len = vecLen(x, y);
   if (len === 0) return { x: 0, y: 0 };
   return { x: x / len, y: y / len };
 }
 
-export function vecDot(ax: number, ay: number, bx: number, by: number) {
+export function vecDot(ax: number, ay: number, bx: number, by: number): number {
   return ax * bx + ay * by;
 }
 
-export function vecLimit(x: number, y: number, max: number) {
-  const len = vecLen(x, y);
-  if (len > max) return vecScale(x, y, max / len);
-  return { x, y };
+function clampForce(fx: number, fy: number, max: number): { x: number; y: number } {
+  const len = vecLen(fx, fy);
+  if (len <= max) return { x: fx, y: fy };
+  const s = max / len;
+  return { x: fx * s, y: fy * s };
 }
 
 // ── Steering ──────────────────────────────────────────────────────────────────
 
-function steer(
+/**
+ * Seek-style steering: desired velocity toward target minus current velocity,
+ * clamped to max force. This produces smooth, gradual turns.
+ */
+function steerToward(
   boid: BoidState,
   targetX: number,
-  targetY: number
+  targetY: number,
+  speed: number = BOID_SPEED
 ): { x: number; y: number } {
   const dx = targetX - boid.x;
   const dy = targetY - boid.y;
-  const desired = vecNorm(dx, dy);
-  const fx = desired.x * BOID_SPEED - boid.vx;
-  const fy = desired.y * BOID_SPEED - boid.vy;
-  return vecLimit(fx, fy, BOID_MAX_FORCE);
+  const len = vecLen(dx, dy);
+  if (len === 0) return { x: 0, y: 0 };
+  // Desired velocity toward target at given speed
+  const desX = (dx / len) * speed;
+  const desY = (dy / len) * speed;
+  return clampForce(desX - boid.vx, desY - boid.vy, BOID_MAX_FORCE);
 }
 
 // ── Flocking rules ────────────────────────────────────────────────────────────
@@ -70,27 +72,36 @@ export function computeFlocking(
   boid: BoidState,
   allies: BoidState[]
 ): { x: number; y: number } {
-  let sepX = 0, sepY = 0, sepCount = 0;
-  let aliX = 0, aliY = 0, aliCount = 0;
+  let sepX = 0, sepY = 0;
+  let aliVx = 0, aliVy = 0, aliCount = 0;
   let cohX = 0, cohY = 0, cohCount = 0;
+
+  const sepRadSq = SEPARATION_RADIUS * SEPARATION_RADIUS;
+  const aliRadSq = ALIGNMENT_RADIUS * ALIGNMENT_RADIUS;
+  const cohRadSq = COHESION_RADIUS * COHESION_RADIUS;
 
   for (const other of allies) {
     if (other.id === boid.id) continue;
     const dx = boid.x - other.x;
     const dy = boid.y - other.y;
-    const dist = vecLen(dx, dy);
+    const distSq = dx * dx + dy * dy;
 
-    if (dist < SEPARATION_RADIUS && dist > 0) {
-      sepX += dx / dist;
-      sepY += dy / dist;
-      sepCount++;
+    // Separation: inverse-square falloff for smooth repulsion
+    if (distSq < sepRadSq && distSq > 0.01) {
+      const strength = 1 / distSq; // stronger when closer, smooth falloff
+      sepX += dx * strength;
+      sepY += dy * strength;
     }
-    if (dist < ALIGNMENT_RADIUS) {
-      aliX += other.vx;
-      aliY += other.vy;
+
+    // Alignment: average neighbor velocity
+    if (distSq < aliRadSq) {
+      aliVx += other.vx;
+      aliVy += other.vy;
       aliCount++;
     }
-    if (dist < COHESION_RADIUS) {
+
+    // Cohesion: average neighbor position
+    if (distSq < cohRadSq) {
       cohX += other.x;
       cohY += other.y;
       cohCount++;
@@ -99,19 +110,31 @@ export function computeFlocking(
 
   let fx = 0, fy = 0;
 
-  if (sepCount > 0) {
-    const s = steer(boid, boid.x + sepX / sepCount, boid.y + sepY / sepCount);
+  // Separation — normalize accumulated inverse-square vector, then steer
+  const sepLen = vecLen(sepX, sepY);
+  if (sepLen > 0) {
+    const s = steerToward(boid, boid.x + sepX / sepLen, boid.y + sepY / sepLen);
     fx += s.x * SEPARATION_WEIGHT;
     fy += s.y * SEPARATION_WEIGHT;
   }
+
+  // Alignment — steer velocity toward average neighbor heading
   if (aliCount > 0) {
-    const desired = vecNorm(aliX / aliCount, aliY / aliCount);
-    const afX = vecLimit(desired.x * BOID_SPEED - boid.vx, desired.y * BOID_SPEED - boid.vy, BOID_MAX_FORCE);
-    fx += afX.x * ALIGNMENT_WEIGHT;
-    fy += afX.y * ALIGNMENT_WEIGHT;
+    const avgVx = aliVx / aliCount;
+    const avgVy = aliVy / aliCount;
+    const avgLen = vecLen(avgVx, avgVy);
+    if (avgLen > 0) {
+      const desX = (avgVx / avgLen) * BOID_SPEED - boid.vx;
+      const desY = (avgVy / avgLen) * BOID_SPEED - boid.vy;
+      const a = clampForce(desX, desY, BOID_MAX_FORCE);
+      fx += a.x * ALIGNMENT_WEIGHT;
+      fy += a.y * ALIGNMENT_WEIGHT;
+    }
   }
+
+  // Cohesion — steer toward center of nearby boids
   if (cohCount > 0) {
-    const s = steer(boid, cohX / cohCount, cohY / cohCount);
+    const s = steerToward(boid, cohX / cohCount, cohY / cohCount);
     fx += s.x * COHESION_WEIGHT;
     fy += s.y * COHESION_WEIGHT;
   }
@@ -129,9 +152,11 @@ export function computeAttraction(
   const dx = mouseX - boid.x;
   const dy = mouseY - boid.y;
   const dist = vecLen(dx, dy);
-  if (dist > ATTRACTION_RADIUS) return { x: 0, y: 0 };
-  const s = steer(boid, mouseX, mouseY);
-  return vecScale(s.x, s.y, ATTRACTION_WEIGHT);
+  if (dist > ATTRACTION_RADIUS || dist < 1) return { x: 0, y: 0 };
+  // Ramp force: weaker at edge of radius, stronger close to mouse
+  const ramp = 1 - dist / ATTRACTION_RADIUS;
+  const s = steerToward(boid, mouseX, mouseY);
+  return { x: s.x * ATTRACTION_WEIGHT * (0.4 + 0.6 * ramp), y: s.y * ATTRACTION_WEIGHT * (0.4 + 0.6 * ramp) };
 }
 
 // ── World boundary (wrap-around) ──────────────────────────────────────────────
@@ -152,13 +177,23 @@ export function integrateBoid(
   dt: number,
   maxSpeed: number = BOID_SPEED
 ): void {
+  // Apply forces
   boid.vx += forceX * dt;
   boid.vy += forceY * dt;
 
+  // Velocity damping — smooth out jitter
+  boid.vx *= VELOCITY_DAMPING;
+  boid.vy *= VELOCITY_DAMPING;
+
+  // Clamp speed
   const speed = vecLen(boid.vx, boid.vy);
   if (speed > maxSpeed) {
     boid.vx = (boid.vx / speed) * maxSpeed;
     boid.vy = (boid.vy / speed) * maxSpeed;
+  } else if (speed > 0 && speed < MIN_SPEED) {
+    // Maintain minimum speed so boids always look alive
+    boid.vx = (boid.vx / speed) * MIN_SPEED;
+    boid.vy = (boid.vy / speed) * MIN_SPEED;
   }
 
   boid.x += boid.vx * dt;
@@ -168,38 +203,20 @@ export function integrateBoid(
 
 // ── Combat helpers ────────────────────────────────────────────────────────────
 
-// Precomputed at module load — Math.cos is cheap but there is no reason
-// to recompute an identical value thousands of times per second.
-const COS_FLANK    = Math.cos(FLANK_ANGLE);    // ≈  0.5   (60°)
-const COS_HEAD_ON  = Math.cos(HEAD_ON_ANGLE);  // ≈ -0.891 (153°)
+const COS_FLANK    = Math.cos(FLANK_ANGLE);
+const COS_HEAD_ON  = Math.cos(HEAD_ON_ANGLE);
 const CAPTURE_DIST_SQ  = CAPTURE_DISTANCE * CAPTURE_DISTANCE;
 const HEAD_ON_DIST_SQ  = HEAD_ON_DISTANCE * HEAD_ON_DISTANCE;
 
 export type CombatResult = "none" | "head_on" | "a_flanks_b" | "b_flanks_a";
 
-/**
- * Single-pass combat check between two enemy boids.
- *
- * Shares one squared-distance broad-phase (no sqrt for rejected pairs)
- * and one Math.sqrt for both flank direction normalizations, instead of
- * the previous pattern of three separate function calls each computing
- * their own distance.
- *
- * Precondition: a and b belong to different players.
- */
 export function checkCombat(a: BoidState, b: BoidState): CombatResult {
-  // Vector from a to b
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const distSq = dx * dx + dy * dy;
 
-  // Broad-phase: bail out if beyond maximum interaction range.
-  // CAPTURE_DISTANCE >= HEAD_ON_DISTANCE so this covers both.
   if (distSq > CAPTURE_DIST_SQ) return "none";
 
-  // Head-on: both boids moving toward each other within HEAD_ON_DISTANCE.
-  // dot(dirA, dirB) < cos(HEAD_ON_ANGLE) ≈ -0.891 means their velocities
-  // are nearly antiparallel (angle > 153°).
   if (distSq <= HEAD_ON_DIST_SQ) {
     const dirA = vecNorm(a.vx, a.vy);
     const dirB = vecNorm(b.vx, b.vy);
@@ -208,18 +225,14 @@ export function checkCombat(a: BoidState, b: BoidState): CombatResult {
     }
   }
 
-  // Flank checks share a single sqrt and unit-vector computation.
   if (distSq === 0) return "none";
   const dist = Math.sqrt(distSq);
-  const ux = dx / dist; // unit vector from a toward b
+  const ux = dx / dist;
   const uy = dy / dist;
 
-  // a flanks b: a is within FLANK_ANGLE of b's rear.
-  // dot(b's forward, from-b-to-a) < -cos(FLANK_ANGLE) ≈ -0.5
   const dirB = vecNorm(b.vx, b.vy);
   if (vecDot(dirB.x, dirB.y, -ux, -uy) < -COS_FLANK) return "a_flanks_b";
 
-  // b flanks a: b is within FLANK_ANGLE of a's rear.
   const dirA = vecNorm(a.vx, a.vy);
   if (vecDot(dirA.x, dirA.y, ux, uy) < -COS_FLANK) return "b_flanks_a";
 
