@@ -56,9 +56,6 @@ export class Renderer {
   private isMobile = false;
   private touchControls = new TouchControls();
   private primaryPointerId: number | null = null;
-  private panPointerId: number | null = null;
-  private panLastX = 0;
-  private panLastY = 0;
 
   // VFX
   private vfx!: VFX;
@@ -137,6 +134,13 @@ export class Renderer {
     this.isMobile = this.touchControls.init();
     if (this.isMobile) {
       this.touchControls.onModeToggle = () => this.selectionTool.toggleMode();
+      this.touchControls.onSelectToggle = (active) => {
+        if (!active) {
+          // SEL toggled off → clear selection and return to normal attract
+          this.hasActiveSelection = false;
+          this.selectionTool.clearSelection();
+        }
+      };
       this.app.canvas.style.touchAction = "none";
     }
     this.setupInput();
@@ -171,15 +175,6 @@ export class Renderer {
     // ── Pointer events (work for both mouse and touch) ────────────────────
 
     canvas.addEventListener("pointermove", (e) => {
-      // Pan gesture (second finger on mobile)
-      if (e.pointerId === this.panPointerId) {
-        this.camX -= e.clientX - this.panLastX;
-        this.camY -= e.clientY - this.panLastY;
-        this.panLastX = e.clientX;
-        this.panLastY = e.clientY;
-        return;
-      }
-
       // Primary pointer — track screen position + update selection drag
       if (!this.isMobile || e.pointerId === this.primaryPointerId) {
         this.mouseScreenX = e.clientX;
@@ -189,14 +184,6 @@ export class Renderer {
     });
 
     canvas.addEventListener("pointerdown", (e) => {
-      // On mobile: second finger → pan
-      if (this.isMobile && this.primaryPointerId !== null && this.panPointerId === null) {
-        this.panPointerId = e.pointerId;
-        this.panLastX = e.clientX;
-        this.panLastY = e.clientY;
-        return;
-      }
-
       // Click on minimap → jump camera
       const minimapWorld = this.screenToMinimap(e.clientX, e.clientY);
       if (minimapWorld) {
@@ -210,14 +197,12 @@ export class Renderer {
         this.mouseScreenX = e.clientX;
         this.mouseScreenY = e.clientY;
 
-        if (this.touchControls.isSelectMode) {
-          // Touch in select mode → start selection drag
+        if (this.touchControls.isSelectMode && !this.hasActiveSelection) {
+          // SEL is active, no selection yet → start selection drag
           this.selectionTool.startSelection(this.screenToWorld(e.clientX, e.clientY));
         } else {
-          // Touch in normal mode → attract
+          // Normal attract (all boids, or only selected if hasActiveSelection)
           this.isMouseDown = true;
-          this.hasActiveSelection = false;
-          this.selectionTool.clearSelection();
         }
       } else {
         // Desktop: left = attract, right = selection
@@ -232,19 +217,13 @@ export class Renderer {
     });
 
     canvas.addEventListener("pointerup", (e) => {
-      // Pan finger lifted
-      if (e.pointerId === this.panPointerId) {
-        this.panPointerId = null;
-        return;
-      }
-
       if (this.isMobile) {
         if (e.pointerId !== this.primaryPointerId) return;
         this.primaryPointerId = null;
 
         if (this.selectionTool.isSelecting()) {
           this.finishSelection();
-          this.touchControls.clearSelectMode();
+          // SEL stays active (blue) — next touch will attract selected boids
         } else {
           this.isMouseDown = false;
         }
@@ -258,7 +237,6 @@ export class Renderer {
     });
 
     canvas.addEventListener("pointercancel", (e) => {
-      if (e.pointerId === this.panPointerId) { this.panPointerId = null; return; }
       if (e.pointerId === this.primaryPointerId) {
         this.primaryPointerId = null;
         this.isMouseDown = false;
@@ -368,16 +346,29 @@ export class Renderer {
       }
     }
 
-    // ── Edge-scroll camera ─────────────────────────────────────────────────
-    let sdx = 0, sdy = 0;
+    // ── Camera movement ────────────────────────────────────────────────────
     const mx = this.mouseScreenX, my = this.mouseScreenY;
-    if (mx < EDGE_SIZE)      sdx -= (1 - mx / EDGE_SIZE) * EDGE_SCROLL_SPEED;
-    if (mx > W - EDGE_SIZE)  sdx += (1 - (W - mx) / EDGE_SIZE) * EDGE_SCROLL_SPEED;
-    if (my < EDGE_SIZE)      sdy -= (1 - my / EDGE_SIZE) * EDGE_SCROLL_SPEED;
-    if (my > H - EDGE_SIZE)  sdy += (1 - (H - my) / EDGE_SIZE) * EDGE_SCROLL_SPEED;
+    if (this.isMobile) {
+      // Virtual joystick drives camera on mobile
+      const jx = this.touchControls.joystickDX;
+      const jy = this.touchControls.joystickDY;
+      if (jx !== 0 || jy !== 0) {
+        this.camX += jx * EDGE_SCROLL_SPEED * dt;
+        this.camY += jy * EDGE_SCROLL_SPEED * dt;
+      }
+    } else {
+      // Edge-scroll on desktop
+      let sdx = 0, sdy = 0;
+      if (mx < EDGE_SIZE)      sdx -= (1 - mx / EDGE_SIZE) * EDGE_SCROLL_SPEED;
+      if (mx > W - EDGE_SIZE)  sdx += (1 - (W - mx) / EDGE_SIZE) * EDGE_SCROLL_SPEED;
+      if (my < EDGE_SIZE)      sdy -= (1 - my / EDGE_SIZE) * EDGE_SCROLL_SPEED;
+      if (my > H - EDGE_SIZE)  sdy += (1 - (H - my) / EDGE_SIZE) * EDGE_SCROLL_SPEED;
 
-    this.camX = Math.max(0, Math.min(WORLD_WIDTH, this.camX + sdx * dt));
-    this.camY = Math.max(0, Math.min(WORLD_HEIGHT, this.camY + sdy * dt));
+      this.camX += sdx * dt;
+      this.camY += sdy * dt;
+    }
+    this.camX = Math.max(0, Math.min(WORLD_WIDTH, this.camX));
+    this.camY = Math.max(0, Math.min(WORLD_HEIGHT, this.camY));
     this.world.x = W / 2 - this.camX;
     this.world.y = H / 2 - this.camY;
 
