@@ -284,8 +284,10 @@ export class Renderer {
   /** If (sx,sy) is inside the minimap, return the corresponding world coords; else null. */
   private screenToMinimap(sx: number, sy: number): { x: number; y: number } | null {
     const H = window.innerHeight;
-    const mapW = 160, mapH = 160;
-    const mapX = 16, mapY = H - mapH - 16;
+    const mapSize = this.isMobile ? 110 : 160;
+    const mapW = mapSize, mapH = mapSize;
+    const mapPad = this.isMobile ? 12 : 16;
+    const mapX = mapPad, mapY = H - mapH - mapPad;
     if (sx >= mapX && sx <= mapX + mapW && sy >= mapY && sy <= mapY + mapH) {
       const worldX = ((sx - mapX) / mapW) * WORLD_WIDTH;
       const worldY = ((sy - mapY) / mapH) * WORLD_HEIGHT;
@@ -349,12 +351,12 @@ export class Renderer {
     // ── Camera movement ────────────────────────────────────────────────────
     const mx = this.mouseScreenX, my = this.mouseScreenY;
     if (this.isMobile) {
-      // Virtual joystick drives camera on mobile
+      // Virtual joystick drives camera on mobile (slower than desktop edge-scroll)
       const jx = this.touchControls.joystickDX;
       const jy = this.touchControls.joystickDY;
       if (jx !== 0 || jy !== 0) {
-        this.camX += jx * EDGE_SCROLL_SPEED * dt;
-        this.camY += jy * EDGE_SCROLL_SPEED * dt;
+        this.camX += jx * EDGE_SCROLL_SPEED * 0.5 * dt;
+        this.camY += jy * EDGE_SCROLL_SPEED * 0.5 * dt;
       }
     } else {
       // Edge-scroll on desktop
@@ -518,8 +520,10 @@ export class Renderer {
     const gfx = this.minimapGfx;
     gfx.clear();
 
-    const mapW = 160, mapH = 160;
-    const mapX = 16, mapY = H - mapH - 16;
+    const mapSize = this.isMobile ? 110 : 160;
+    const mapW = mapSize, mapH = mapSize;
+    const mapPad = this.isMobile ? 12 : 16;
+    const mapX = mapPad, mapY = H - mapH - mapPad;
     const scaleX = mapW / WORLD_WIDTH;
     const scaleY = mapH / WORLD_HEIGHT;
 

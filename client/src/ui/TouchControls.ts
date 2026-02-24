@@ -2,9 +2,9 @@
 // Only shown on touch-capable devices. Provides Boost (hold), Select toggle,
 // Mode switch (lasso / rect) buttons, and a virtual joystick for camera.
 
-const JOYSTICK_SIZE = 120;   // outer ring diameter
-const JOYSTICK_KNOB = 44;    // inner knob diameter
-const JOYSTICK_MAX  = 40;    // max knob displacement from center
+const JOYSTICK_SIZE = 90;    // outer ring diameter
+const JOYSTICK_KNOB = 34;    // inner knob diameter
+const JOYSTICK_MAX  = 30;    // max knob displacement from center
 
 const CSS = /* css */ `
 .touch-bar {
@@ -14,8 +14,8 @@ const CSS = /* css */ `
   gap: 10px;
   pointer-events: auto;
 }
-/* Left bar: sits above minimap (minimap = 160×160 at left:16, bottom:16) */
-.touch-bar-left  { left: 16px; bottom: 192px; }
+/* Left bar: sits above minimap (minimap = 110×110 on mobile at left:12, bottom:12) */
+.touch-bar-left  { left: 12px; bottom: 138px; }
 /* Right bar: sits above stamina gauge (gauge center ≈ W-75, bottom ~75, r=42) */
 .touch-bar-right { right: 16px; bottom: 150px; }
 
