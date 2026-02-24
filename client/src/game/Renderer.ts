@@ -14,6 +14,7 @@ import { createBoidTextures, BoidTextures, BOID_ANCHOR_X, BOID_ANCHOR_Y } from "
 import { SelectionTool } from "./SelectionTool";
 import { ScreenEffects } from "./ScreenEffects";
 import { ClientPredictor } from "./ClientPredictor";
+import { TouchControls } from "../ui/TouchControls";
 
 const EDGE_SIZE = 80;          // px band near screen edge that triggers scrolling
 const EDGE_SCROLL_SPEED = 600; // px/sec at full edge
@@ -50,6 +51,14 @@ export class Renderer {
   // Stamina
   private stamina = STAMINA_MAX;
   private isSpaceDown = false;
+
+  // Touch support
+  private isMobile = false;
+  private touchControls = new TouchControls();
+  private primaryPointerId: number | null = null;
+  private panPointerId: number | null = null;
+  private panLastX = 0;
+  private panLastY = 0;
 
   // VFX
   private vfx!: VFX;
@@ -125,6 +134,11 @@ export class Renderer {
     this.app.stage.addChild(this.selectionModeLabel);
 
     this.drawBackground();
+    this.isMobile = this.touchControls.init();
+    if (this.isMobile) {
+      this.touchControls.onModeToggle = () => this.selectionTool.toggleMode();
+      this.app.canvas.style.touchAction = "none";
+    }
     this.setupInput();
     this.setupVFXListener();
 
@@ -154,49 +168,106 @@ export class Renderer {
   private setupInput() {
     const canvas = this.app.canvas;
 
-    canvas.addEventListener("mousemove", (e) => {
-      this.mouseScreenX = e.clientX;
-      this.mouseScreenY = e.clientY;
-      this.selectionTool.updateSelection(this.screenToWorld(e.clientX, e.clientY));
+    // ── Pointer events (work for both mouse and touch) ────────────────────
+
+    canvas.addEventListener("pointermove", (e) => {
+      // Pan gesture (second finger on mobile)
+      if (e.pointerId === this.panPointerId) {
+        this.camX -= e.clientX - this.panLastX;
+        this.camY -= e.clientY - this.panLastY;
+        this.panLastX = e.clientX;
+        this.panLastY = e.clientY;
+        return;
+      }
+
+      // Primary pointer — track screen position + update selection drag
+      if (!this.isMobile || e.pointerId === this.primaryPointerId) {
+        this.mouseScreenX = e.clientX;
+        this.mouseScreenY = e.clientY;
+        this.selectionTool.updateSelection(this.screenToWorld(e.clientX, e.clientY));
+      }
     });
 
-    canvas.addEventListener("mousedown", (e) => {
+    canvas.addEventListener("pointerdown", (e) => {
+      // On mobile: second finger → pan
+      if (this.isMobile && this.primaryPointerId !== null && this.panPointerId === null) {
+        this.panPointerId = e.pointerId;
+        this.panLastX = e.clientX;
+        this.panLastY = e.clientY;
+        return;
+      }
+
       // Click on minimap → jump camera
       const minimapWorld = this.screenToMinimap(e.clientX, e.clientY);
       if (minimapWorld) {
         this.camX = minimapWorld.x;
         this.camY = minimapWorld.y;
-        return; // don't trigger attract/selection
+        return;
       }
 
-      if (e.button === 0) {
-        this.isMouseDown = true;
-        this.hasActiveSelection = false;
-        this.selectionTool.clearSelection();
-      } else if (e.button === 2) {
-        this.selectionTool.startSelection(this.screenToWorld(e.clientX, e.clientY));
-      }
-    });
+      if (this.isMobile) {
+        this.primaryPointerId = e.pointerId;
+        this.mouseScreenX = e.clientX;
+        this.mouseScreenY = e.clientY;
 
-    canvas.addEventListener("mouseup", (e) => {
-      if (e.button === 0) {
-        this.isMouseDown = false;
-      } else if (e.button === 2 && this.selectionTool.isSelecting()) {
-        const state = this.room?.state;
-        const polygon = this.selectionTool.endSelection(
-          state?.boids ?? [],
-          this.mySessionId,
-        );
-        this.selectionGraphics.clear();
-        if (polygon) {
-          const wp = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
-          this.sendInput({ mode: "lasso", mouseX: wp.x, mouseY: wp.y, lasso: polygon, isBoosting: false });
-          this.hasActiveSelection = true;
+        if (this.touchControls.isSelectMode) {
+          // Touch in select mode → start selection drag
+          this.selectionTool.startSelection(this.screenToWorld(e.clientX, e.clientY));
+        } else {
+          // Touch in normal mode → attract
+          this.isMouseDown = true;
+          this.hasActiveSelection = false;
+          this.selectionTool.clearSelection();
+        }
+      } else {
+        // Desktop: left = attract, right = selection
+        if (e.button === 0) {
+          this.isMouseDown = true;
+          this.hasActiveSelection = false;
+          this.selectionTool.clearSelection();
+        } else if (e.button === 2) {
+          this.selectionTool.startSelection(this.screenToWorld(e.clientX, e.clientY));
         }
       }
     });
 
+    canvas.addEventListener("pointerup", (e) => {
+      // Pan finger lifted
+      if (e.pointerId === this.panPointerId) {
+        this.panPointerId = null;
+        return;
+      }
+
+      if (this.isMobile) {
+        if (e.pointerId !== this.primaryPointerId) return;
+        this.primaryPointerId = null;
+
+        if (this.selectionTool.isSelecting()) {
+          this.finishSelection();
+          this.touchControls.clearSelectMode();
+        } else {
+          this.isMouseDown = false;
+        }
+      } else {
+        if (e.button === 0) {
+          this.isMouseDown = false;
+        } else if (e.button === 2 && this.selectionTool.isSelecting()) {
+          this.finishSelection();
+        }
+      }
+    });
+
+    canvas.addEventListener("pointercancel", (e) => {
+      if (e.pointerId === this.panPointerId) { this.panPointerId = null; return; }
+      if (e.pointerId === this.primaryPointerId) {
+        this.primaryPointerId = null;
+        this.isMouseDown = false;
+      }
+    });
+
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    // ── Keyboard (desktop only, still works alongside pointer events) ─────
 
     window.addEventListener("keydown", (e) => {
       if (e.code === "Space") {
@@ -211,6 +282,21 @@ export class Renderer {
     window.addEventListener("keyup", (e) => {
       if (e.code === "Space") this.isSpaceDown = false;
     });
+  }
+
+  /** Finalise a selection drag and send to server. */
+  private finishSelection() {
+    const state = this.room?.state;
+    const polygon = this.selectionTool.endSelection(
+      state?.boids ?? [],
+      this.mySessionId,
+    );
+    this.selectionGraphics.clear();
+    if (polygon) {
+      const wp = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
+      this.sendInput({ mode: "lasso", mouseX: wp.x, mouseY: wp.y, lasso: polygon, isBoosting: false });
+      this.hasActiveSelection = true;
+    }
   }
 
   private screenToWorld(sx: number, sy: number): { x: number; y: number } {
@@ -296,7 +382,7 @@ export class Renderer {
     this.world.y = H / 2 - this.camY;
 
     // ── Stamina ────────────────────────────────────────────────────────────
-    const isBoosting = this.isSpaceDown && this.stamina > 0;
+    const isBoosting = (this.isSpaceDown || this.touchControls.isBoosting) && this.stamina > 0;
     if (isBoosting) {
       this.stamina = Math.max(0, this.stamina - STAMINA_DRAIN_RATE * dt);
     } else {
@@ -479,7 +565,12 @@ export class Renderer {
 
   private updateSelectionModeLabel(W: number, H: number) {
     const mode = this.selectionTool.getMode();
-    this.selectionModeLabel.text = mode === "lasso" ? "[S] LASSO" : "[S] RECT";
+    if (this.isMobile) {
+      this.selectionModeLabel.text = "";
+      this.touchControls.updateModeLabel(mode);
+    } else {
+      this.selectionModeLabel.text = mode === "lasso" ? "[S] LASSO" : "[S] RECT";
+    }
     this.selectionModeLabel.x = W / 2;
     this.selectionModeLabel.y = H - 12;
   }
