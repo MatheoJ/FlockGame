@@ -200,8 +200,11 @@ export class Renderer {
         if (this.touchControls.isSelectMode && !this.hasActiveSelection) {
           // SEL is active, no selection yet → start selection drag
           this.selectionTool.startSelection(this.screenToWorld(e.clientX, e.clientY));
+        } else if (this.hasActiveSelection) {
+          // Selection exists — finger down just tracks position; mode stays "lasso"
+          // (isMouseDown stays false so mode won't override to "attract")
         } else {
-          // Normal attract (all boids, or only selected if hasActiveSelection)
+          // Normal attract all boids
           this.isMouseDown = true;
         }
       } else {
@@ -387,7 +390,8 @@ export class Renderer {
     const wp = this.screenToWorld(mx, my);
     let mode: InputMode = "idle";
     if (this.isMouseDown) mode = "attract";
-    else if (this.selectionTool.isSelecting() || this.hasActiveSelection) mode = "lasso";
+    else if (this.selectionTool.isSelecting()) mode = "lasso";
+    else if (this.hasActiveSelection && (this.isMobile ? this.primaryPointerId !== null : true)) mode = "lasso";
 
     // 1. Reconcile: blend predicted state toward latest server state
     this.predictor.reconcile(state.boids);

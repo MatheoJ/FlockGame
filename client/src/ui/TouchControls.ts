@@ -55,9 +55,8 @@ const CSS = /* css */ `
 /* ── Virtual joystick ─────────────────────────────────────────────────────── */
 .vjoystick {
   position: fixed;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
+  left: 134px;
+  bottom: 22px;
   width: ${JOYSTICK_SIZE}px;
   height: ${JOYSTICK_SIZE}px;
   border-radius: 50%;
