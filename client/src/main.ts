@@ -1,6 +1,7 @@
 import { NetworkManager } from "./net/NetworkManager";
 import { Renderer } from "./game/Renderer";
 import { HomeAnimation } from "./game/HomeAnimation";
+import { initRulesModal } from "./ui/RulesModal";
 
 const lobbyEl = document.getElementById("lobby")!;
 const joinBtn = document.getElementById("join-btn")!;
@@ -143,4 +144,5 @@ nameInput.addEventListener("keydown", (e) => {
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
+initRulesModal(document.getElementById("rules-btn")!);
 showLobby();

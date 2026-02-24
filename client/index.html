@@ -140,6 +140,21 @@
         z-index: 99;
         pointer-events: none;
       }
+
+      /* ── How-to-Play button (secondary, inside lobby) ──────── */
+      #rules-btn {
+        background: transparent !important;
+        border: 1px solid rgba(255,255,255,0.18) !important;
+        color: rgba(255,255,255,0.45) !important;
+        font-size: 0.82rem !important;
+        padding: 7px 22px !important;
+        letter-spacing: 0.5px;
+      }
+      #rules-btn:hover {
+        background: rgba(255,255,255,0.06) !important;
+        color: rgba(255,255,255,0.8) !important;
+        border-color: rgba(255,255,255,0.35) !important;
+      }
     </style>
   </head>
   <body>
@@ -150,6 +165,7 @@
       <p class="subtitle">Control your flock. Outflank your enemies.</p>
       <input id="name-input" type="text" placeholder="Enter your name" maxlength="16" />
       <button id="join-btn">Join Game</button>
+      <button id="rules-btn">How to Play</button>
     </div>
 
     <div id="ui" style="display:none">
