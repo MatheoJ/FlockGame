@@ -121,23 +121,30 @@ const SVG_FLANK = `
       <polygon points="0,0 0,7 7,3.5" fill="#60a5fa" opacity="0.85"/>
     </marker>
   </defs>
-  <!-- Capture zone cone (behind = left of enemy) -->
+  <!-- Capture zone cone (120° arc behind enemy) -->
   <path d="M 115,75 L 83,19 A 65,65 0 0,0 83,131 Z"
         fill="rgba(74,222,128,0.1)" stroke="#4ade80" stroke-width="1.2" stroke-dasharray="4,3"/>
-  <text x="55" y="73" fill="#4ade80" font-size="8.5" font-family="monospace" text-anchor="middle" opacity="0.85">CAPTURE</text>
-  <text x="55" y="84" fill="#4ade80" font-size="8.5" font-family="monospace" text-anchor="middle" opacity="0.85">ZONE</text>
+  <text x="55" y="67" fill="#4ade80" font-size="8.5" font-family="monospace" text-anchor="middle" opacity="0.85">FLANK</text>
+  <text x="55" y="78" fill="#4ade80" font-size="8.5" font-family="monospace" text-anchor="middle" opacity="0.85">ZONE</text>
+  <text x="55" y="89" fill="#4ade80" font-size="7.5" font-family="monospace" text-anchor="middle" opacity="0.6">120°</text>
   <!-- Enemy boid (red), facing right -->
   <g transform="translate(115,75)">
     <circle r="13" fill="rgba(239,68,68,0.12)"/>
     <polygon points="11,0 -6,-5 -6,5" fill="#f87171" stroke="#dc2626" stroke-width="1"/>
   </g>
   <text x="134" y="66" fill="#f87171" font-size="8" font-family="sans-serif" opacity="0.6">enemy &#8594;</text>
-  <!-- Attacker (blue), approaching from behind-below -->
-  <g transform="translate(42,112) rotate(-28)">
+  <!-- Attacker 1 (blue), approaching from directly behind -->
+  <g transform="translate(18,75)">
     <polygon points="11,0 -6,-5 -6,5" fill="#60a5fa" stroke="#3b82f6" stroke-width="1"/>
   </g>
-  <path d="M 53,107 Q 73,93 100,79" stroke="#60a5fa" stroke-width="1.4"
+  <path d="M 30,75 L 96,75" stroke="#60a5fa" stroke-width="1.4"
         stroke-dasharray="4,3" fill="none" marker-end="url(#m-atk)"/>
+  <!-- Attacker 2 (blue), approaching from the upper flank (side) -->
+  <g transform="translate(16,16) rotate(34)">
+    <polygon points="11,0 -6,-5 -6,5" fill="#60a5fa" stroke="#3b82f6" stroke-width="1" opacity="0.75"/>
+  </g>
+  <path d="M 28,22 Q 58,42 87,58" stroke="#60a5fa" stroke-width="1.4"
+        stroke-dasharray="4,3" fill="none" marker-end="url(#m-atk)" opacity="0.75"/>
 </svg>`;
 
 const SVG_HEADON = `
@@ -226,7 +233,7 @@ const HTML = `
     <div class="diagram-row">
       <div class="diagram-card">
         ${SVG_FLANK}
-        <p>Approach from <strong>behind</strong> to <span class="c-green">capture</span> an enemy boid &mdash; it joins your flock</p>
+        <p>Enter the <strong>rear arc</strong> to <span class="c-green">capture</span> &mdash; approaching from the <strong>side</strong> works too (120° zone)</p>
       </div>
       <div class="diagram-card">
         ${SVG_HEADON}
